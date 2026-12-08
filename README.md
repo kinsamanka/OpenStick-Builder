@@ -194,7 +194,7 @@ converted with `simg2img` (`sudo apt install android-sdk-libsparse-utils`).
 
   where `<BOARD>` is
      - `thwc-uf896` for **UF896** boards
-     - `thwc-ufi001c` for **UFIxxx** boards
+     - `thwc-ufi001c` for **UFIxxx** boards (also works on eSIM variants such as the Melbon UFI stick)
      - `jz01-45-v33` for **JZxxx** boards
      - `fy-mf800` for **MF800** boards
 
@@ -210,3 +210,29 @@ converted with `simg2img` (`sudo apt install android-sdk-libsparse-utils`).
   ```
 
   Specify the correct `<branch>` and `<version>` values.
+
+- To join an existing Wi-Fi network, take the hotspot down first; it holds `wlan0` and
+  scans report `No network with SSID`. Only 2.4 GHz networks are supported.
+  ```shell
+  nmcli con down hotspot
+  nmcli con modify hotspot connection.autoconnect no
+  nmcli dev wifi rescan
+  nmcli dev wifi connect <SSID> password <PASSWORD>
+  ```
+
+- Tailscale: the kernel has no `xt_connmark`, so `tailscaled` warns about connmark in
+  iptables mode. Use nftables instead:
+  ```shell
+  echo 'TS_DEBUG_FIREWALL_MODE=nftables' >> /etc/default/tailscaled
+  systemctl restart tailscaled
+  ```
+  For an exit node or subnet router also enable forwarding
+  (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`) and load `tun` at boot.
+
+- Low memory: only about 317 MB of RAM is usable. A zram swap device
+  (`apt install zram-tools`, `ALGO=zstd`, `SIZE=160` in `/etc/default/zramswap`,
+  `vm.swappiness=100`) and disabling the unused `ModemManager` keep it out of OOM.
+
+- Images built before the switch to `dnsmasq-base` (d803b86), such as v0.2, ship the full
+  `dnsmasq` package. Its `dnsmasq.service` clashes with NetworkManager's own dnsmasq and
+  fails at boot; disable it with `systemctl disable --now dnsmasq`.
