@@ -127,6 +127,46 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
   fastboot reboot
   ```
 
+### Alternative: flash everything over EDL
+If the device never reaches fastboot after `edl e boot` and `edl reset` (it boots the
+original Android again), flash every partition over EDL instead:
+```shell
+# eMMC size in 512-byte sectors, e.g. from the full backup
+SECTORS=$(( $(stat -c%s orig_fw.bin) / 512 ))
+DRY_RUN=1 scripts/edl_flash.sh files/ <backup_dir> $SECTORS   # review the layout
+scripts/edl_flash.sh files/ <backup_dir> $SECTORS
+```
+The script builds the partition table for the full eMMC, writes each image with
+`edl ws` and checks it by reading it back. `rootfs.bin` is a sparse image and is
+converted with `simg2img` (`sudo apt install android-sdk-libsparse-utils`).
+
+### Troubleshooting
+- **`edl e` does nothing.** On some firehose loaders `edl e <partition>` reports success
+  without erasing. Verify with `edl r`, and overwrite with `edl ws` instead.
+- **The original Android boots after installing `aboot`.** With `boot` empty, lk1st falls
+  back to the old `recovery` partition. Wipe it, or use the EDL-only method above.
+- **The device enters EDL (`05c6:9008`) on every power-up after flashing the v0.2 release
+  images.** The v0.2 partition table still has a `cdt` partition (later builds drop it,
+  see f09298c), and its `sbl1` needs the DragonBoard 410c CDT there. The steps above no
+  longer write it, so write the `sbc_1.0_8016.bin` that comes with v0.2, as that
+  release's README did:
+  ```shell
+  fastboot flash cdt sbc_1.0_8016.bin
+  ```
+  or over EDL, padded to 2048 bytes:
+  ```shell
+  head -c 2048 /dev/zero > cdt.bin
+  dd if=sbc_1.0_8016.bin of=cdt.bin conv=notrunc
+  edl w cdt cdt.bin
+  ```
+  `scripts/edl_flash.sh` does this when the partition table has a `cdt` partition and
+  `sbc_1.0_8016.bin` is in the files directory. Builds without `cdt` are not affected.
+- **`adb reboot edl` is ignored by the stock firmware.** Hold the board's button while
+  plugging the stick in, or go through stock fastboot: `fastboot oem unlock`, boot lk2nd
+  from RAM with `fastboot boot lk2nd.img`, then `fastboot oem reboot-edl`.
+- Stop ModemManager on the host (`sudo systemctl stop ModemManager`) before using EDL; it
+  may claim the device's serial port.
+
 ## Post-Install
 - Network configuration
   
