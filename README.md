@@ -78,6 +78,17 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
 
 ### Steps
 - Enter Qualcom EDL mode using this [guide](https://wiki.postmarketos.org/wiki/Zhihe_series_LTE_dongles_(generic-zhihe)#How_to_enter_flash_mode)
+
+  On boards with a button, this is the most reliable way, and the stock firmware often
+  ignores `adb reboot edl`:
+  1. Unplug the stick.
+  2. Hold the button down and plug the stick into the USB port.
+  3. Keep holding for a few seconds after plugging in, then release.
+  4. Check that it is in EDL mode:
+     ```shell
+     lsusb | grep 05c6:9008    # Qualcomm HS-USB QDLoader 9008
+     ```
+     If it does not show up, unplug and try again, holding the button a little longer.
 - Backup required partitions
 
   The following files are required from the original firmware:
@@ -127,6 +138,46 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
   fastboot reboot
   ```
 
+### Alternative: flash everything over EDL
+If the device never reaches fastboot after `edl e boot` and `edl reset` (it boots the
+original Android again), flash every partition over EDL instead:
+```shell
+# eMMC size in 512-byte sectors, e.g. from the full backup
+SECTORS=$(( $(stat -c%s orig_fw.bin) / 512 ))
+DRY_RUN=1 scripts/edl_flash.sh files/ <backup_dir> $SECTORS   # review the layout
+scripts/edl_flash.sh files/ <backup_dir> $SECTORS
+```
+The script builds the partition table for the full eMMC, writes each image with
+`edl ws` and checks it by reading it back. `rootfs.bin` is a sparse image and is
+converted with `simg2img` (`sudo apt install android-sdk-libsparse-utils`).
+
+### Troubleshooting
+- **`edl e` does nothing.** On some firehose loaders `edl e <partition>` reports success
+  without erasing. Verify with `edl r`, and overwrite with `edl ws` instead.
+- **The original Android boots after installing `aboot`.** With `boot` empty, lk1st falls
+  back to the old `recovery` partition. Wipe it, or use the EDL-only method above.
+- **The device enters EDL (`05c6:9008`) on every power-up after flashing the v0.2 release
+  images.** The v0.2 partition table still has a `cdt` partition (later builds drop it,
+  see f09298c), and its `sbl1` needs the DragonBoard 410c CDT there. The steps above no
+  longer write it, so write the `sbc_1.0_8016.bin` that comes with v0.2, as that
+  release's README did:
+  ```shell
+  fastboot flash cdt sbc_1.0_8016.bin
+  ```
+  or over EDL, padded to 2048 bytes:
+  ```shell
+  head -c 2048 /dev/zero > cdt.bin
+  dd if=sbc_1.0_8016.bin of=cdt.bin conv=notrunc
+  edl w cdt cdt.bin
+  ```
+  `scripts/edl_flash.sh` does this when the partition table has a `cdt` partition and
+  `sbc_1.0_8016.bin` is in the files directory. Builds without `cdt` are not affected.
+- **`adb reboot edl` is ignored by the stock firmware.** Hold the board's button while
+  plugging the stick in, or go through stock fastboot: `fastboot oem unlock`, boot lk2nd
+  from RAM with `fastboot boot lk2nd.img`, then `fastboot oem reboot-edl`.
+- Stop ModemManager on the host (`sudo systemctl stop ModemManager`) before using EDL; it
+  may claim the device's serial port.
+
 ## Post-Install
 - Network configuration
   
@@ -154,7 +205,7 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
 
   where `<BOARD>` is
      - `thwc-uf896` for **UF896** boards
-     - `thwc-ufi001c` for **UFIxxx** boards
+     - `thwc-ufi001c` for **UFIxxx** boards (also works on eSIM variants such as the Melbon UFI stick)
      - `jz01-45-v33` for **JZxxx** boards
      - `fy-mf800` for **MF800** boards
 
@@ -170,3 +221,29 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
   ```
 
   Specify the correct `<branch>` and `<version>` values.
+
+- To join an existing Wi-Fi network, take the hotspot down first; it holds `wlan0` and
+  scans report `No network with SSID`. Only 2.4 GHz networks are supported.
+  ```shell
+  nmcli con down hotspot
+  nmcli con modify hotspot connection.autoconnect no
+  nmcli dev wifi rescan
+  nmcli dev wifi connect <SSID> password <PASSWORD>
+  ```
+
+- Tailscale: the kernel has no `xt_connmark`, so `tailscaled` warns about connmark in
+  iptables mode. Use nftables instead:
+  ```shell
+  echo 'TS_DEBUG_FIREWALL_MODE=nftables' >> /etc/default/tailscaled
+  systemctl restart tailscaled
+  ```
+  For an exit node or subnet router also enable forwarding
+  (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`) and load `tun` at boot.
+
+- Low memory: only about 317 MB of RAM is usable. A zram swap device
+  (`apt install zram-tools`, `ALGO=zstd`, `SIZE=160` in `/etc/default/zramswap`,
+  `vm.swappiness=100`) and disabling the unused `ModemManager` keep it out of OOM.
+
+- Images built before the switch to `dnsmasq-base` (d803b86), such as v0.2, ship the full
+  `dnsmasq` package. Its `dnsmasq.service` clashes with NetworkManager's own dnsmasq and
+  fails at boot; disable it with `systemctl disable --now dnsmasq`.
