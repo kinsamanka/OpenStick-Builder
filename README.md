@@ -78,6 +78,17 @@ Edit [`scripts/setup.sh`](scripts/setup.sh) to add/remove packages. Note that th
 
 ### Steps
 - Enter Qualcom EDL mode using this [guide](https://wiki.postmarketos.org/wiki/Zhihe_series_LTE_dongles_(generic-zhihe)#How_to_enter_flash_mode)
+
+  On boards with a button, this is the most reliable way, and the stock firmware often
+  ignores `adb reboot edl`:
+  1. Unplug the stick.
+  2. Hold the button down and plug the stick into the USB port.
+  3. Keep holding for a few seconds after plugging in, then release.
+  4. Check that it is in EDL mode:
+     ```shell
+     lsusb | grep 05c6:9008    # Qualcomm HS-USB QDLoader 9008
+     ```
+     If it does not show up, unplug and try again, holding the button a little longer.
 - Backup required partitions
 
   The following files are required from the original firmware:
