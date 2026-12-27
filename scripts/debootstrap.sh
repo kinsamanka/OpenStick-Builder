@@ -36,6 +36,11 @@ done;
 rm -f ${CHROOT}/setup.sh
 echo -n > ${CHROOT}/root/.bash_history
 
+# let every device make its own machine-id at first boot
+: > ${CHROOT}/etc/machine-id
+rm -f ${CHROOT}/var/lib/dbus/machine-id
+ln -s /etc/machine-id ${CHROOT}/var/lib/dbus/machine-id
+
 echo ${HOST_NAME} > ${CHROOT}/etc/hostname
 sed -i "/localhost/ s/$/ ${HOST_NAME}/" ${CHROOT}/etc/hosts
 
